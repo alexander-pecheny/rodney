@@ -44,6 +44,13 @@ Screenshots:
   rodney screenshot [-w N] [-h N] [file]  Take page screenshot
   rodney screenshot-el <sel> [f]  Screenshot an element
 
+Device emulation:
+  rodney emulate                  Print the emulated device (or "desktop")
+  rodney emulate <device> [-l]    Emulate a device (-l/--landscape); persists
+  rodney emulate clear            Back to the default desktop viewport
+                                  e.g. iphone, iphonex, iphonese, pixel2, ipad,
+                                  galaxyfold, surfaceduo (see error for the list)
+
 Tabs:
   rodney pages                    List all pages/tabs
   rodney page <index>             Switch to page by index

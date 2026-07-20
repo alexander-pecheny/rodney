@@ -85,6 +85,10 @@ type State struct {
 	DataDir     string `json:"data_dir"`
 	ProxyPID    int    `json:"proxy_pid,omitempty"`  // PID of auth proxy helper
 	ProxyPort   int    `json:"proxy_port,omitempty"` // local port of auth proxy
+	// Emulate is a deviceList name, re-applied on every attach (a CDP override
+	// dies with its session, and each command is a new session). "" = desktop.
+	Emulate   string `json:"emulate,omitempty"`
+	Landscape bool   `json:"landscape,omitempty"`
 }
 
 func stateDir() string {
@@ -138,7 +142,8 @@ func connectBrowser(s *State) (*rod.Browser, error) {
 	return browser, nil
 }
 
-// getActivePage returns the currently active page
+// getActivePage returns the currently active page, re-applying any device
+// emulation as it attaches (see applyEmulation).
 func getActivePage(browser *rod.Browser, s *State) (*rod.Page, error) {
 	pages, err := browser.Pages()
 	if err != nil {
@@ -151,7 +156,9 @@ func getActivePage(browser *rod.Browser, s *State) (*rod.Page, error) {
 	if idx < 0 || idx >= len(pages) {
 		idx = 0
 	}
-	return pages[idx], nil
+	page := pages[idx]
+	applyEmulation(page, s)
+	return page, nil
 }
 
 func printUsage() {
@@ -271,6 +278,8 @@ func main() {
 		cmdScreenshot(args)
 	case "screenshot-el":
 		cmdScreenshotEl(args)
+	case "emulate":
+		cmdEmulate(args)
 	case "pages":
 		cmdPages(args)
 	case "page":
@@ -574,6 +583,7 @@ func cmdOpen(args []string) {
 	var page *rod.Page
 	if len(pages) == 0 {
 		page = browser.MustPage(url)
+		applyEmulation(page, s)
 		s.ActivePage = 0
 		saveState(s)
 	} else {
@@ -1149,20 +1159,35 @@ func cmdScreenshot(args []string) {
 		file = nextAvailableFile("screenshot", ".png")
 	}
 
-	_, _, page := withPage()
+	// Which size flags were actually given (as opposed to defaulted)?
+	var widthSet, heightSet bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "width", "w":
+			widthSet = true
+		case "height", "h":
+			heightSet = true
+		}
+	})
 
-	// Set viewport size
-	viewportHeight := *height
-	if viewportHeight == 0 {
-		viewportHeight = 720
-	}
-	err := proto.EmulationSetDeviceMetricsOverride{
-		Width:             *width,
-		Height:            viewportHeight,
-		DeviceScaleFactor: 1,
-	}.Call(page)
-	if err != nil {
-		fatal("failed to set viewport: %v", err)
+	st, _, page := withPage()
+
+	// Forcing metrics would capture an emulated page at desktop size; skip it
+	// while emulating unless the caller gave an explicit -w/-h.
+	forceViewport := st.Emulate == "" || widthSet || heightSet
+	if forceViewport {
+		viewportHeight := *height
+		if viewportHeight == 0 {
+			viewportHeight = 720
+		}
+		err := proto.EmulationSetDeviceMetricsOverride{
+			Width:             *width,
+			Height:            viewportHeight,
+			DeviceScaleFactor: 1,
+		}.Call(page)
+		if err != nil {
+			fatal("failed to set viewport: %v", err)
+		}
 	}
 
 	data, err := page.Screenshot(fullPage, nil)
@@ -1279,9 +1304,11 @@ func cmdNewPage(args []string) {
 	var page *rod.Page
 	if url != "" {
 		page = browser.MustPage(url)
+		applyEmulation(page, s)
 		page.MustWaitLoad()
 	} else {
 		page = browser.MustPage("")
+		applyEmulation(page, s)
 	}
 
 	// Switch active to the new page
