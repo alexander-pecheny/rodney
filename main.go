@@ -85,6 +85,11 @@ type State struct {
 	DataDir     string `json:"data_dir"`
 	ProxyPID    int    `json:"proxy_pid,omitempty"`  // PID of auth proxy helper
 	ProxyPort   int    `json:"proxy_port,omitempty"` // local port of auth proxy
+	// Emulate is a device name from emulate.go's deviceList; it is re-applied on
+	// every page attach because a CDP emulation override dies with the session
+	// that set it, and every rodney command is a new session. Empty = desktop.
+	Emulate   string `json:"emulate,omitempty"`
+	Landscape bool   `json:"landscape,omitempty"`
 }
 
 func stateDir() string {
@@ -151,7 +156,9 @@ func getActivePage(browser *rod.Browser, s *State) (*rod.Page, error) {
 	if idx < 0 || idx >= len(pages) {
 		idx = 0
 	}
-	return pages[idx], nil
+	page := pages[idx]
+	applyEmulation(page, s)
+	return page, nil
 }
 
 func printUsage() {
@@ -271,6 +278,8 @@ func main() {
 		cmdScreenshot(args)
 	case "screenshot-el":
 		cmdScreenshotEl(args)
+	case "emulate":
+		cmdEmulate(args)
 	case "pages":
 		cmdPages(args)
 	case "page":
@@ -574,6 +583,7 @@ func cmdOpen(args []string) {
 	var page *rod.Page
 	if len(pages) == 0 {
 		page = browser.MustPage(url)
+		applyEmulation(page, s)
 		s.ActivePage = 0
 		saveState(s)
 	} else {
@@ -1149,20 +1159,36 @@ func cmdScreenshot(args []string) {
 		file = nextAvailableFile("screenshot", ".png")
 	}
 
-	_, _, page := withPage()
+	// Which size flags were actually given (as opposed to defaulted)?
+	var widthSet, heightSet bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "width", "w":
+			widthSet = true
+		case "height", "h":
+			heightSet = true
+		}
+	})
 
-	// Set viewport size
-	viewportHeight := *height
-	if viewportHeight == 0 {
-		viewportHeight = 720
-	}
-	err := proto.EmulationSetDeviceMetricsOverride{
-		Width:             *width,
-		Height:            viewportHeight,
-		DeviceScaleFactor: 1,
-	}.Call(page)
-	if err != nil {
-		fatal("failed to set viewport: %v", err)
+	st, _, page := withPage()
+
+	// An active emulation wins over the default 1280x720: overriding metrics
+	// here would capture a DESKTOP rendering of a page the caller is emulating a
+	// phone on — the screenshot would contradict everything else they measured.
+	// An explicit -w/-h still overrides, since that is a direct instruction.
+	if st.Emulate == "" || widthSet || heightSet {
+		viewportHeight := *height
+		if viewportHeight == 0 {
+			viewportHeight = 720
+		}
+		err := proto.EmulationSetDeviceMetricsOverride{
+			Width:             *width,
+			Height:            viewportHeight,
+			DeviceScaleFactor: 1,
+		}.Call(page)
+		if err != nil {
+			fatal("failed to set viewport: %v", err)
+		}
 	}
 
 	data, err := page.Screenshot(fullPage, nil)
@@ -1279,9 +1305,11 @@ func cmdNewPage(args []string) {
 	var page *rod.Page
 	if url != "" {
 		page = browser.MustPage(url)
+		applyEmulation(page, s)
 		page.MustWaitLoad()
 	} else {
 		page = browser.MustPage("")
+		applyEmulation(page, s)
 	}
 
 	// Switch active to the new page
