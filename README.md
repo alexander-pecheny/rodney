@@ -1,3 +1,8 @@
+> [!WARNING]
+> **Archived & unmaintained.** Upstream [simonw/rodney](https://github.com/simonw/rodney) appears unmaintained, so this fork is archived and will get no further updates.
+>
+> My projects now use **agent-browser** instead — used directly, no fork needed.
+
 # Rodney: Chrome automation from the command line
 
 [![PyPI](https://img.shields.io/pypi/v/rodney.svg)](https://pypi.org/project/rodney/)
